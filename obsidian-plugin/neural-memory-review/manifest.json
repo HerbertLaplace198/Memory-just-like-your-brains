@@ -1,9 +1,9 @@
 {
   "id": "neural-memory-review",
   "name": "Neural Memory Review",
-  "version": "1.5.10",
+  "version": "2.0.0",
   "minAppVersion": "1.5.0",
-  "description": "Submits explicit Neural Memory review choices from the Obsidian maintenance page.",
+  "description": "Refreshes the V2 read-only maintenance view; retains explicit review submission only for legacy vaults.",
   "author": "Neural Memory",
   "isDesktopOnly": true
 }

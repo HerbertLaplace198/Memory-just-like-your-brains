@@ -1,9 +1,77 @@
-# Neural Memory 1.5.10
+# Neural Memory
 
 Neural Memory is an auditable, layered, local-first memory system. Canonical memory content is stored in Markdown, while SQLite provides a rebuildable neural retrieval index. It is independent of mdkb, has a zero-dependency hash encoder, and can optionally use a local neural embedding service.
 
 For installation and day-to-day commands, see [`USAGE.md`](USAGE.md).
 For the one-source release and runtime contract, see [`RUNTIME.md`](RUNTIME.md).
+
+The V2 precision implementation is documented in
+[`PRECISION_V2_IMPLEMENTATION.md`](PRECISION_V2_IMPLEMENTATION.md). Use an
+explicit `--retrieval-mode v2` configuration; a release checkout alone does not
+migrate a memory root or switch a running client. Runtime activation and the
+remaining retrieval-quality limits must be checked separately.
+
+## Public source release 2.0.6
+
+This release publishes the V2 program, tests, design documents, and generic
+credential-free configuration examples. It does not include real memories,
+evidence, databases, generated maintenance pages, private acceptance inputs,
+personal client settings, or memory-backup bundles. The design's original
+question list is included with repository-relative links.
+
+The public release is a reviewed source snapshot on top of the existing public
+history. Private development commits and migration audit material are retained
+locally, not pushed. Compared with the local 2.0.5 program, this is a
+documentation and publication-boundary update, not a retrieval behavior change.
+The complete automated suite passes 289 tests; this is not a claim of perfect
+retrieval or AI-review accuracy. See [the public acceptance
+boundary](V2_DEPLOYMENT_PREFLIGHT.md) for the remaining limitations.
+
+Use `mcp.v2.json.example` for explicit V2, read-only serving of an already
+initialized root. Replace placeholder paths locally; configure the same encoder
+and retrieval profile used to build that root. Add `--allow-ai-review` only when
+the owner's initialized policy permits review publication. The older
+`mcp.json.example` and lifecycle examples describe V1, not V2 setup.
+
+## V2 read-only maintenance view
+
+`precision_adapter.py --root <memory-root> compile-obsidian` explicitly refreshes
+one stable entry, `obsidian-view/precision-v2/首页.md`. Its `当前/` tree groups
+facts by serving category and then by their recorded project. Topics and
+relations have separate folders; filenames use literal source excerpts and
+retain the record ID. Each of the nine top-level folders, from `00 导航` to
+`08 索引关系`, has a uniquely folder-named center such as
+`01 当前可用 · 中心索引.md` or `07 索引主题 · 中心索引.md`, so its graph node
+is identifiable without opening the page. The center lists all recursive
+entries, preserves empty categories, and replaces the former detached category
+indexes. Every object links back only to its own folder center, not directly to
+the overview. The overview links to the nine centers rather than every object;
+existing provenance, review citations, and topic/relation links remain intact.
+
+Fact pages also link to the exact existing canonical memory file and, when
+explicit source metadata and recorded evidence match, its evidence file.
+Unsafe, missing, unrelated, or external paths are not linked. These are browse
+and provenance links only: they do not create facts, associations, adoption
+events, or factual approval. A V2 record without a separate evidence file keeps
+its original inline evidence; no additional source file is invented.
+
+The review section separates never-reviewed records from **reviewed, awaiting
+confirmation**. The latter label is derived from an explicit deferral judgment;
+it remains route state U and is excluded from factual retrieval. An audit does
+not invent a default effective date, change recording/adoption time, or boost
+memory weight. Within each project, category indexes sort by original recording
+time, then ID. New verifiable evidence may support a separately cited follow-up
+review; repetition, similarity, elapsed time, or retrieval never auto-confirms a
+record or creates a background evolution task.
+
+Previous generated snapshots are preserved outside the Obsidian vault, under
+`<memory-root-parent>/retired/obsidian-view-history/<memory-root-name>/`. A
+failed publication restores the preceding complete view. Refreshing does not
+modify canonical facts, judgments, or the retrieval index, and never performs
+AI review. See [the V2 maintenance layout](PRECISION_V2_IMPLEMENTATION.md#维护界面分类与整合).
+
+The following release history and legacy command examples describe V1 unless
+explicitly marked V2. They do not re-enable its learning or consolidation jobs.
 
 ## Current maintenance updates
 
@@ -403,12 +471,12 @@ Add `--copy-content` only when a complete offline copy is explicitly required.
 
 ## Privacy and publishing
 
-Never commit a real memory root. `vault/`, `memory.sqlite3`, `obsidian-view/`, backups, and local `encoder.json` files may contain private text, absolute paths, or searchable indexes. The bundled `.gitignore` excludes them by default and permits only explicitly named synthetic sample bundles.
+Never commit a real memory root. `vault/`, `memory.sqlite3`, `obsidian-view/`, backups, and local `encoder.json` files may contain private text, absolute paths, or searchable indexes. The bundled `.gitignore` excludes them by default. Version 2.0.6 also omits the former synthetic `.nmem` bundles: examples can be generated locally with `seed-demo`, but no memory-backup bundle is shipped in this source release.
 
 Before public release:
 
 1. Scan files and Git history for secrets, usernames, and absolute paths.
-2. Extract and manually inspect every sample `.nmem` bundle.
+2. Inspect any intentionally provided synthetic fixture; do not publish memory-backup bundles with the source release.
 3. Keep application-readable Markdown on full-disk encryption or an encrypted volume.
 4. Select an appropriate software license.
 

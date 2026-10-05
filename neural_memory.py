@@ -252,6 +252,14 @@ class HashEncoder:
 class LocalHTTPEncoder:
     """Embedding adapter restricted to loopback endpoints."""
 
+    query_format_version = "qwen-instruct-query-v1"
+
+    @staticmethod
+    def validated_query_instruction(value: str) -> str:
+        if not isinstance(value, str) or len(value) > 1000:
+            raise ValueError("query_instruction must be a string of at most 1000 characters")
+        return value.strip()
+
     def __init__(
         self,
         provider: str,
@@ -262,6 +270,7 @@ class LocalHTTPEncoder:
         gate_threshold: float = 0.30,
         family_gate_threshold: float = 0.42,
         family_size_bonus_cap: float = L3F_SIZE_BONUS_CAP,
+        query_instruction: str = "",
     ):
         parsed = urlparse(endpoint)
         if parsed.scheme not in ("http", "https") or parsed.hostname not in (
@@ -284,10 +293,17 @@ class LocalHTTPEncoder:
         self.gate_threshold = gate_threshold
         self.family_gate_threshold = family_gate_threshold
         self.family_size_bonus_cap = family_size_bonus_cap
+        self.query_instruction = self.validated_query_instruction(query_instruction)
         self.name = f"{provider}:{model}"
 
     def encode(self, text: str) -> list[float]:
         return self.encode_many([text])[0]
+
+    def encode_query(self, text: str) -> list[float]:
+        """Explicit query role; document/legacy encode paths remain unchanged."""
+        if self.query_instruction:
+            text = f"Instruct: {self.query_instruction}\nQuery:{text}"
+        return self.encode(text)
 
     def encode_many(self, texts: list[str]) -> list[list[float]]:
         body = {"model": self.model, "input": texts}
@@ -314,7 +330,10 @@ class LocalHTTPEncoder:
 def load_encoder_config(path: Path) -> TextEncoder:
     config = json.loads(path.read_text(encoding="utf-8"))
     provider = str(config.get("provider", "hash"))
+    query_instruction = LocalHTTPEncoder.validated_query_instruction(config.get("query_instruction", ""))
     if provider == "hash":
+        if query_instruction:
+            raise ValueError("query_instruction requires an explicitly configured local HTTP encoder")
         return HashEncoder(
             int(config.get("dimensions", VECTOR_DIMS)),
             float(config.get("gate_threshold", 0.48)),
@@ -329,6 +348,7 @@ def load_encoder_config(path: Path) -> TextEncoder:
         float(config.get("gate_threshold", 0.30)),
         float(config.get("family_gate_threshold", 0.42)),
         float(config.get("family_size_bonus_cap", L3F_SIZE_BONUS_CAP)),
+        query_instruction=query_instruction,
     )
 
 
@@ -472,6 +492,9 @@ class NeuralMemory:
         allow_encoder_mismatch: bool = False,
     ):
         self.root = root.resolve()
+        if any((self.root / ".neural-memory" / "precision" / name).exists()
+               for name in ("policy.md", "cutover-freeze")):
+            raise RuntimeError("This root uses Precision V2. Legacy maintenance is disabled; use precision_adapter.py or an explicit backup rollback.")
         self.lock_path = self.root / ".write.lock"
         self._thread_lock = threading.RLock()
         self._lock_depth = 0

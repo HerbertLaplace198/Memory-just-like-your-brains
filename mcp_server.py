@@ -18,10 +18,40 @@ from neural_memory import NeuralMemory, SOFTWARE_VERSION, compact, resolve_encod
 
 
 PROTOCOL_VERSION = "2025-06-18"
+PRECISION_VERSION = "2.0.0"
+PRECISION_INSTRUCTIONS = (
+    "Retrieval is read-only: never learn, rewrite, organize topics or automatically create facts. "
+    "Use memory_awareness before memory_recall; reuse retrieval_id and start with detail=false. "
+    "known=true means qualified candidates, not an answer. Check exact serving-text support for each user requirement; "
+    "project overlap is insufficient. Unknown or incomplete is not absence. "
+    "Keep project/time scope and validate each used snapshot. "
+    "For uncovered explicit subquestions, make at most one additional round of up to three focused queries, "
+    "then disclose any gap. Alternate wording or faithful translation is allowed within that same budget, "
+    "never adding unstated requirements or changing project/time scope. Keep this use check transient. "
+    "Default to current "
+    "retrieval. historical_records is only for explicit historical requests, never current "
+    "truth, and cannot use as_of. AI review is separate: obtain memory_review_packet, inspect "
+    "canonical evidence, then submit an explicit cited judgment under the owner's policy. "
+    "Ongoing qualification applies only to current retrieval, not to an invented historical "
+    "effective date. Unconfirmed and conflicted material is not established truth. "
+    "Create a new factual proposal only for an explicitly authorized verbatim statement. "
+    "Before answering from memory, validate the retrieval snapshot; if changed, recall again."
+)
 
 
 class MCPServer:
-    def __init__(self, root: Path, encoder_config: Path | None = None):
+    def __init__(self, root: Path, encoder_config: Path | None = None,
+                 retrieval_mode: str = "legacy", allow_ai_review: bool = False,
+                 retrieval_config: Path | None = None):
+        if retrieval_mode not in ("legacy", "v2"):
+            raise ValueError("unsupported retrieval mode")
+        self.precision = None
+        if retrieval_mode == "v2":
+            from precision_adapter import PrecisionAdapter
+            self.precision = PrecisionAdapter(root, encoder_config, allow_review=allow_ai_review,
+                                              retrieval_config=retrieval_config)
+            self.startup_consolidation = {"performed": False, "reason": "v2_read_only_startup"}
+            return
         self.memory = NeuralMemory(root, resolve_encoder(root, encoder_config))
         # A normal client calls awareness immediately before recall. Keep that
         # activation briefly so the second stage does not rescan every L1 row.
@@ -40,6 +70,9 @@ class MCPServer:
             print(f"startup consolidation skipped: {exc}", file=sys.stderr)
 
     def close(self) -> None:
+        if self.precision is not None:
+            self.precision.close()
+            return
         self.memory.close()
 
     def _probe(self, query: str) -> tuple[bool, float, list[Any]]:
@@ -56,7 +89,7 @@ class MCPServer:
 
     @staticmethod
     def tools() -> list[dict[str, Any]]:
-        return [
+        definitions = [
             {
                 "name": "memory_awareness",
                 "description": (
@@ -140,6 +173,10 @@ class MCPServer:
                 },
             },
         ]
+        for definition in definitions:
+            # Legacy recall still accepts learn=true, so it is write-capable.
+            definition["annotations"] = {"readOnlyHint": definition["name"] not in ("memory_propose", "memory_recall")}
+        return definitions
 
     @staticmethod
     def _required_text(arguments: dict[str, Any], key: str) -> str:
@@ -149,6 +186,8 @@ class MCPServer:
         return value.strip()
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if self.precision is not None:
+            return self.precision.call_tool(name, arguments)
         if name == "memory_awareness":
             query = self._required_text(arguments, "query")
             known, peak, activated = self._probe(query)
@@ -279,17 +318,20 @@ class MCPServer:
         request_id = request.get("id")
         method = request.get("method")
         if method == "initialize":
-            return self._result(request_id, {
+            initialized = {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "neural-memory", "version": SOFTWARE_VERSION},
-            })
+                "serverInfo": {"name": "neural-memory", "version": PRECISION_VERSION if self.precision is not None else SOFTWARE_VERSION},
+            }
+            if self.precision is not None:
+                initialized["instructions"] = PRECISION_INSTRUCTIONS
+            return self._result(request_id, initialized)
         if method == "notifications/initialized":
             return None
         if method == "ping":
             return self._result(request_id, {})
         if method == "tools/list":
-            return self._result(request_id, {"tools": self.tools()})
+            return self._result(request_id, {"tools": self.precision.tools() if self.precision else self.tools()})
         if method == "tools/call":
             params = request.get("params") or {}
             try:
@@ -297,7 +339,8 @@ class MCPServer:
                 return self._result(request_id, {
                     "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
                     "structuredContent": payload,
-                    "isError": False,
+                    "isError": bool(self.precision and payload.get("known") is None and
+                                    payload.get("status") in ("incomplete", "index_unavailable")),
                 })
             except Exception as exc:
                 # A write error must remain a tool-level failure.  Letting a
@@ -324,12 +367,16 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="Neural memory MCP stdio server")
     result.add_argument("--root", type=Path, required=True)
     result.add_argument("--encoder-config", type=Path)
+    result.add_argument("--retrieval-mode", choices=("legacy", "v2"), default="legacy")
+    result.add_argument("--allow-ai-review", action="store_true",
+                        help="Expose V2 AI review/structure maintenance, subject to owner policy")
+    result.add_argument("--retrieval-config", type=Path, help="Explicit V2 calibration/budget configuration")
     return result
 
 
 def main() -> int:
     args = parser().parse_args()
-    server = MCPServer(args.root, args.encoder_config)
+    server = MCPServer(args.root, args.encoder_config, args.retrieval_mode, args.allow_ai_review, args.retrieval_config)
     try:
         for line in sys.stdin:
             if not line.strip():

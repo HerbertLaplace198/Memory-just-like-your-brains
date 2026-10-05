@@ -1,5 +1,65 @@
 # Changelog
 
+## 2.0.6 - 2026-10-05
+
+- Publish a reviewed V2 source snapshot on the existing public history without
+  pushing private development commits or migration audits.
+- Generalize installation paths, include the original design question list,
+  and replace the private preflight report with public acceptance boundaries.
+- Omit memory-backup bundles and their obsolete bundled checksums. Preserve
+  generic synthetic tests and credential-free configuration examples.
+- Keep all Python and Obsidian-plugin program bytes identical to local 2.0.5;
+  this update does not change retrieval, canonical memory, or private settings.
+
+## 2.0.5 - 2026-10-05
+
+- Remove direct overview backlinks from all object pages. Each object returns
+  to its folder center; the overview connects only to the nine centers.
+- Preserve the existing provenance, cited reviews, topic membership, and
+  association links without changing canonical content or retrieval state.
+
+## 2.0.4 - 2026-10-05
+
+- Give the nine centers distinct filenames derived from their containing
+  folder, so graph labels identify the category rather than repeating one name.
+- Update every generated center link and preserve those names across explicit
+  refreshes. Keep entity paths, membership, sources, and retrieval state unchanged.
+
+## 2.0.3 - 2026-10-05
+
+- Give each of the nine maintenance folders a complete recursive center index,
+  retain empty categories, and connect every object back to its center.
+- Consolidate the detached category lists into those centers; preserve original
+  recording-time order and expose exact center membership in the display manifest.
+- Link fact views to their matching canonical originals and explicitly recorded
+  existing evidence. Reject unsafe or unrelated paths; create no facts, evidence,
+  associations, reviews, or retrieval-index changes.
+
+## 2.0.2 - 2026-10-05
+
+- Distinguish reviewed-but-unconfirmed records from never-reviewed records in
+  the maintenance view without changing factual approval or time semantics.
+- Preserve original recording-time navigation order and never invent a default
+  effective date or background confirmation process.
+
+## 2.0.1 - 2026-10-05
+
+- Consolidate generated V2 Obsidian views into one stable home and one current
+  tree, with fact-category/project folders and separate topic/relation folders.
+- Preserve old display snapshots outside the memory vault; rollback to the
+  complete preceding view if publication fails. Canonical sources and the
+  retrieval index are unchanged.
+- Keep readable source-excerpt filenames, stable record IDs, separate time and
+  review details, and category navigation. Reject unsafe or colliding paths.
+
+## 2.0.0 - 2026-10-02
+
+- Add explicit V2 two-stage precision retrieval, append-only canonical inputs
+  and judgment events, time qualifications, independently reviewed topic
+  memberships, read-only staged MCP queries, and AI review interfaces.
+- Preserve source records during migration. Runtime activation and complete
+  retrieval-quality acceptance are separate from program-test completion.
+
 ## 1.5.10 - 2026-07-29
 
 - Reuse the activation from `memory_awareness` for a same-query

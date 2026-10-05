@@ -1,0 +1,9 @@
+{
+  "semantic_weight": 0.85,
+  "bm25_weight": 0.10,
+  "lexical_weight": 0.05,
+  "semantic_floor": 0.60,
+  "direct_threshold": 0.60,
+  "rescue_threshold": 0.68,
+  "association_threshold": 0.60
+}
