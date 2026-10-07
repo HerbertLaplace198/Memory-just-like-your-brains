@@ -34,6 +34,9 @@ FOLDERS = ("00 导航", "01 当前可用", "02 审核与确认", "03 冲突", "0
 CENTER_FILENAMES = {folder: f"{folder} · 中心索引.md" for folder in FOLDERS}
 FOLDER_SECTIONS = {"02 审核与确认": ("尚未审核或时间待核", "已审核待确认"),
                    "07 索引主题": ("主题", "主题家族"), "08 索引关系": ("主题成员", "联想")}
+NAME_KINDS = {"fact": "记忆", "topic": "主题", "family": "主题家族",
+              "membership": "归属", "edge": "联想"}
+NAMING_VERSION = 1
 
 
 def _inline(value) -> str:
@@ -104,12 +107,32 @@ def _center_body(folder: str, entries: list[tuple], centers: dict, overview: Pat
     return body
 
 
-def _component(value: str, limit: int = 96) -> str:
+def _component(value: str, limit: int = 96, *, trim_periods: bool = True) -> str:
     """Keep literal readable names within filesystem and Obsidian link limits."""
-    cleaned = re.sub(r'[\x00-\x1f\x7f/\\:\[\]#|^"<>?*]', "－", str(value)).strip(" .")
+    cleaned = re.sub(r'[\x00-\x1f\x7f/\\:\[\]#|^"<>?*]', "－", str(value))
+    cleaned = cleaned.strip(" .") if trim_periods else cleaned.strip()
     while len(cleaned.encode("utf-8")) > limit:
         cleaned = cleaned[:-1]
-    return cleaned.strip(" .") or "未命名"
+    return (cleaned.strip(" .") if trim_periods else cleaned.strip()) or "未命名"
+
+
+def _title_part(value: str, limit: int) -> str:
+    """A bounded literal label; mark shortening, never invent a summary."""
+    cleaned = _component(value, max(limit, len(str(value).encode("utf-8"))), trim_periods=False)
+    if len(cleaned.encode("utf-8")) <= limit:
+        return cleaned
+    return _component(cleaned, limit - len("…".encode("utf-8")), trim_periods=False) + "…"
+
+
+def _caption(entity: dict, *, project_limit: int = 36, excerpt_limit: int = 72,
+             category: str | None = None) -> str:
+    data = entity["input"]
+    if entity["kind"] != "fact":
+        return _title_part(data.get("label") or entity["id"], 68)
+    source = data.get("serving_text", data["text"]) if category in ("当前可用", "仅历史") else data["text"]
+    project = _title_part(data.get("project", "未注明项目"), project_limit)
+    excerpt = _title_part(_excerpt(source), excerpt_limit)
+    return f"{project} · 「{excerpt}」"
 
 
 def _page_paths(relative: Path, entities: list[dict], categories: dict, titles: dict) -> dict:
@@ -119,21 +142,21 @@ def _page_paths(relative: Path, entities: list[dict], categories: dict, titles: 
         name = project_names[project]
         if name != project or sum(_component(other, 72).casefold() == name.casefold() for other in projects) > 1:
             project_names[project] = name + "－" + hashlib.sha256(project.encode()).hexdigest()[:8]
+    identifiers = {e["id"]: _component(e["id"], 64) for e in entities}
+    identifier_counts = Counter(value.casefold() for value in identifiers.values())
+    for entity_id, value in list(identifiers.items()):
+        if value != entity_id or identifier_counts[value.casefold()] > 1:
+            identifiers[entity_id] = value + "－" + hashlib.sha256(entity_id.encode()).hexdigest()[:8]
     result = {}
     for entity in entities:
         entity_id, kind, data = entity["id"], entity["kind"], entity["input"]
         if kind == "fact":
             folder = Path(CATEGORY_FOLDERS[categories[entity_id]]) / project_names[data.get("project", "未注明项目")]
-            source = data.get("serving_text", data["text"]) if categories[entity_id] in ("当前可用", "仅历史") else data["text"]
-            name = _excerpt(source)
         elif kind in ("topic", "family"):
             folder = Path("07 索引主题") / ("主题" if kind == "topic" else "主题家族")
-            name = titles[entity_id]
         else:
             folder = Path("08 索引关系") / ("主题成员" if kind == "membership" else "联想")
-            name = titles[entity_id]
-        suffix = _component(entity_id, 64) + "－" + hashlib.sha256(entity_id.encode()).hexdigest()[:8]
-        result[entity_id] = relative / folder / f"{_component(name)} · {suffix}.md"
+        result[entity_id] = relative / folder / f"{_component(titles[entity_id], 160, trim_periods=False)} · {identifiers[entity_id]}.md"
     if len({str(p).casefold() for p in result.values()}) != len(result):
         raise ValueError("generated view paths collide")
     return result
@@ -190,8 +213,17 @@ def _publish(view_root: Path, staged: Path, stable: Path, stable_body: str,
 
 
 def _excerpt(value: str, limit: int = 60) -> str:
-    """Use a literal first-sentence extract, never generate a factual summary."""
-    first = re.split(r"(?<=[。！？!?])|(?<=\.)\s+|[\r\n]+", value.strip(), maxsplit=1)[0]
+    """Take the first content line, excluding Markdown scaffolding only."""
+    content = ""
+    for line in value.splitlines():
+        candidate = line.strip()
+        if not candidate or re.match(r"^(?:`{3,}|~{3,})", candidate) or re.fullmatch(r"(?:[-*_]\s*){3,}", candidate):
+            continue
+        candidate = re.sub(r"^(?:#{1,6}\s+|[-+*]\s+|\d+[.)]\s+)", "", candidate)
+        if candidate:
+            content = candidate
+            break
+    first = re.split(r"(?<=[。！？!?])|(?<=\.)\s+", content, maxsplit=1)[0]
     return first[:limit] + ("…" if len(first) > limit else "")
 
 
@@ -201,17 +233,19 @@ def _display_titles(entities: list[dict], categories: dict[str, str]) -> dict[st
         data, entity_id = entity["input"], entity["id"]
         if entity["kind"] == "fact":
             category = categories[entity_id]
-            source = data.get("serving_text", data["text"]) if category in ("当前可用", "仅历史") else data["text"]
-            warning = f"【{category}】" if category not in ("当前可用", "仅历史") else ""
-            titles[entity_id] = f"{warning}{data.get('project', '未注明项目')} · 「{_excerpt(source)}」"
+            titles[entity_id] = f"记忆 · {category} · {_caption(entity, category=category)}"
         else:
-            titles[entity_id] = data.get("label") or entity_id
+            label = _title_part(data.get("label") or entity_id, 144)
+            titles[entity_id] = f"{NAME_KINDS[entity['kind']]} · {label}"
+    entity_map = {entity["id"]: entity for entity in entities}
     for entity in entities:
         if entity["kind"] in ("membership", "edge"):
             data = entity["input"]
-            source, target = titles[data["source_id"]], titles[data["target_id"]]
-            relation, arrow = ("成员", "→") if entity["kind"] == "membership" else ("联想", "↔")
-            titles[entity["id"]] = f"{relation}：{source} {arrow} {target}"
+            endpoints = [entity_map[data[key]] for key in ("source_id", "target_id")]
+            source, target = [_caption(endpoint, project_limit=24, excerpt_limit=32,
+                                       category=categories[endpoint["id"]]) for endpoint in endpoints]
+            arrow = "→" if entity["kind"] == "membership" else "↔"
+            titles[entity["id"]] = f"{NAME_KINDS[entity['kind']]} · {source} {arrow} {target}"
     return titles
 
 
@@ -390,7 +424,9 @@ def compile_view(memory) -> dict:
                         f"快照时间：{snapshot}", f"索引版本：{meta['generation']}",
                         f"记忆总数：{total_facts}；索引结构：{counts['索引结构']}。分类数量互不重复。",
                         f"待复核的过期索引关系：{len(stale_relations)}（包含在索引结构数量内，不参与路由）。",
-                        "记忆显示标题采用原文首句短摘录与项目名，不是新生成的概括；记录 ID 单独保留。",
+                        "阅览页统一命名：记忆 · 分类状态 · 项目 · 原文短句；主题／主题家族 · 原标签；归属／联想 · 对象 A →／↔ 对象 B。",
+                        "文件名、页内标题与索引链接共用同一可读名称。文件名末尾保留记录 ID，正常 ID 不重复追加校验短码；仅不安全、过长或大小写冲突的 ID 增加区分码。",
+                        "原文短句只移除标题、列表和代码围栏的格式标记，不翻译、不生成事实摘要；过长部分明确用省略号表示。",
                         "已审核待确认是审核进度标记，不是事实批准：仍为 U。新证据需独立复核，不会自动通过。",
                         "项目内的分类列表按原写入时间从早到晚排列，同时间按 ID 稳定排序；审核时间不用于排序或记忆权重。",
                         "当前可用表示允许参与检索，不保证每次返回；还要检查查询相关性、项目和时间。",
@@ -432,15 +468,17 @@ def compile_view(memory) -> dict:
                        "请打开分类入口查看原始内容、允许召回片段、四类时间和审核依据。"]
         center_members = {folder: [entry[3] for entry in sorted(center_entries[folder], key=lambda e: (e[0], e[1], e[2], e[3]))] for folder in FOLDERS}
         source_manifest = {i: {kind: path.as_posix() for kind, path in paths.items()} for i, paths in source_paths.items()}
-        _atomic_text(destination / "视图清单.json", json.dumps({"layout_version": 5, "generation": meta["generation"],
+        _atomic_text(destination / "视图清单.json", json.dumps({"layout_version": 6, "naming_version": NAMING_VERSION, "generation": meta["generation"],
                      "snapshot_at": snapshot, "entity_paths": {i: p.as_posix() for i, p in page_paths.items()},
+                     "entity_titles": titles,
                      "center_paths": {f: p.as_posix() for f, p in center_paths.items()}, "center_members": center_members,
                      "source_paths": source_manifest}, ensure_ascii=False, indent=2) + "\n")
         archived = _publish(view_root, destination, stable, "\n\n".join(stable_body) + "\n", archive_root, stamp)
         return {"path": str(memory.root / overview), "stable_path": str(stable),
                 "pages": len(entities) + len(FOLDERS) + 2, "generation": meta["generation"], "snapshot_at": snapshot,
-                "layout_version": 5, "current_path": str(memory.root / relative), "archive_path": str(archive_root), "archived_paths": archived,
+                "layout_version": 6, "naming_version": NAMING_VERSION, "current_path": str(memory.root / relative), "archive_path": str(archive_root), "archived_paths": archived,
                 "entity_paths": {i: p.as_posix() for i, p in page_paths.items()},
+                "entity_titles": titles,
                 "center_paths": {f: p.as_posix() for f, p in center_paths.items()}, "center_members": center_members,
                 "source_paths": source_manifest,
                 "stale_relations": len(stale_relations),

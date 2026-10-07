@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.7 - 2026-10-07
+
+- Unify V2 readable names across filenames, headings, index links, facts,
+  topics, families, memberships and associations.
+- Retain literal source language and categorical warnings. Remove only
+  Markdown scaffolding; mark shortened parts and keep both relation endpoints.
+- Keep one normal record ID in filenames; disambiguate only unsafe, overlong
+  or case-colliding IDs. Preserve complete canonical IDs in page metadata.
+- Preserve center names, project directories, recording-time navigation,
+  source links and logical graph relationships. Archive the prior complete view.
+- Change only generated maintenance presentation, not retrieval, review
+  permissions, canonical records, evidence or the SQLite index.
+
 ## 2.0.6 - 2026-10-05
 
 - Publish a reviewed V2 source snapshot on the existing public history without

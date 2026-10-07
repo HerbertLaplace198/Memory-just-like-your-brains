@@ -35,6 +35,18 @@ the owner's initialized policy permits review publication. The older
 
 ## V2 read-only maintenance view
 
+Readable names follow one rule across filenames, page headings and index links:
+facts use `记忆 · category · project · source excerpt`, topics and families use
+`主题／主题家族 · existing label`, and relations use
+`归属／联想 · endpoint A →／↔ endpoint B`. Endpoints are shortened separately,
+with an explicit ellipsis, so both remain visible. Source language is retained;
+only Markdown heading, list and fence scaffolding is removed.
+
+Filenames end in the record ID once. Normal IDs do not receive a redundant
+checksum; unsafe, overlong or case-colliding IDs retain a stable disambiguator.
+Canonical content, project scope, recorded-time order, review state and graph
+relationships are unchanged. The nine center names and stable home are retained.
+
 `precision_adapter.py --root <memory-root> compile-obsidian` explicitly refreshes
 one stable entry, `obsidian-view/precision-v2/首页.md`. Its `当前/` tree groups
 facts by serving category and then by their recorded project. Topics and

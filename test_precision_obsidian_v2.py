@@ -12,7 +12,7 @@ from pathlib import Path
 
 from neural_memory import HashEncoder, read_record, write_record
 from precision_memory import PrecisionMemory, digest
-from precision_obsidian import CATEGORIES, FOLDERS, CENTER_FILENAMES, STALE_RELATION, _category, _display_titles, _excerpt, _safe_source_path, _source_paths, compile_view
+from precision_obsidian import CATEGORIES, FOLDERS, CENTER_FILENAMES, STALE_RELATION, _category, _display_titles, _excerpt, _inline, _page_paths, _safe_source_path, _source_paths, compile_view
 
 
 class PrecisionObsidianTests(unittest.TestCase):
@@ -76,10 +76,10 @@ class PrecisionObsidianTests(unittest.TestCase):
             "temporal": "ongoing", "current_quotes": ["Keep only this existing rule."]})])
         result = compile_view(self.memory)
         text = self.page(result, "f1").read_text()
-        self.assertEqual(text.splitlines()[0], "# Test · 「Keep only this existing rule.」")
+        self.assertEqual(text.splitlines()[0], "# 记忆 · 当前可用 · Test · 「Keep only this existing rule.」")
         self.assertIn("记录 ID：f1", text)
         home = (self.root / result["center_paths"]["01 当前可用"]).read_text()
-        self.assertIn("|Test · 「Keep only this existing rule.」]]", home)
+        self.assertIn("|记忆 · 当前可用 · Test · 「Keep only this existing rule.」]]", home)
         self.assertIn("ID：f1", home)
         original = "只摘录原文，不生成新的概括。第二句话不放入标题。"
         self.assertEqual(_excerpt(original), "只摘录原文，不生成新的概括。")
@@ -90,8 +90,8 @@ class PrecisionObsidianTests(unittest.TestCase):
                                                                     "serving_text": "Must not use this stale selection."}}
         archived = {"id": "archived", "kind": "fact", "input": {"project": "Test", "text": "Archived source sentence."}}
         titles = _display_titles([pending, archived], {"pending": "待审核或时间待核", "archived": "旧归档"})
-        self.assertEqual(titles["pending"], "【待审核或时间待核】Test · 「Unconfirmed source sentence.」")
-        self.assertEqual(titles["archived"], "【旧归档】Test · 「Archived source sentence.」")
+        self.assertEqual(titles["pending"], "记忆 · 待审核或时间待核 · Test · 「Unconfirmed source sentence.」")
+        self.assertEqual(titles["archived"], "记忆 · 旧归档 · Test · 「Archived source sentence.」")
 
     def test_stale_membership_and_association_review_warn_in_home_and_pages(self):
         first = self.fact(temporal="unknown")
@@ -114,7 +114,7 @@ class PrecisionObsidianTests(unittest.TestCase):
             self.assertIn("结构审核：" + STALE_RELATION, text)
             self.assertNotIn("结构审核：已确认", text)
             self.assertIn(STALE_RELATION, directory.read_text())
-        self.assertIn("# 成员：Test", self.page(result, "member").read_text())
+        self.assertIn("# 归属 · Test", self.page(result, "member").read_text())
         self.assertIn("待复核的过期索引关系：2", Path(result["stable_path"]).read_text())
         self.append([self.review(entity, [self.cite(first), self.cite(second)]) for entity in (member, edge)])
         self.assertEqual(compile_view(self.memory)["stale_relations"], 0)
@@ -315,7 +315,124 @@ class PrecisionObsidianTests(unittest.TestCase):
         navigation = self.root / result["center_paths"]["02 审核与确认"]
         text = navigation.read_text()
         self.assertLess(text.index("ID：z-old"), text.index("ID：a-new"))
-        self.assertEqual(result["layout_version"], 5)
+        self.assertEqual(result["layout_version"], 6)
+
+    def test_all_entity_kinds_share_type_prefix_name_and_one_normal_id(self):
+        entities = [
+            {"id": "f1", "kind": "fact", "input": {"project": "Test", "text": "Keep this source."}},
+            {"id": "f2", "kind": "fact", "input": {"project": "Test", "text": "Another existing source."}},
+            {"id": "topic", "kind": "topic", "input": {"label": "Existing topic"}},
+            {"id": "family", "kind": "family", "input": {"label": "Existing family"}},
+            {"id": "member", "kind": "membership", "input": {"source_id": "f1", "target_id": "topic"}},
+            {"id": "edge", "kind": "edge", "input": {"source_id": "f1", "target_id": "f2"}},
+        ]
+        categories = {entity["id"]: "当前可用" if entity["kind"] == "fact" else "索引结构" for entity in entities}
+        titles = _display_titles(entities, categories)
+        paths = _page_paths(Path("obsidian-view/precision-v2/当前"), entities, categories, titles)
+        expected = {"f1": "记忆 · 当前可用 · Test · 「Keep this source.」",
+                    "topic": "主题 · Existing topic", "family": "主题家族 · Existing family",
+                    "member": "归属 · Test · 「Keep this source.」 → Existing topic",
+                    "edge": "联想 · Test · 「Keep this source.」 ↔ Test · 「Another existing source.」"}
+        for identifier, title in expected.items():
+            self.assertEqual(titles[identifier], title)
+            self.assertEqual(paths[identifier].stem, title + " · " + identifier)
+        self.assertNotIn("记忆 ·", titles["member"])
+        self.assertNotIn("主题 ·", titles["member"])
+
+    def test_generated_heading_filename_links_and_manifest_use_same_title(self):
+        first, second = self.fact(), self.fact("f2", "Another existing source.")
+        self.confirmed(first)
+        self.confirmed(second)
+        topic = {"op": "topic", "id": "topic", "label": "Existing topic", "description": "Existing directory", "supports": ["f1"]}
+        member = {"op": "membership", "id": "member", "source_id": "f1", "target_id": "topic"}
+        edge = {"op": "edge", "id": "edge", "source_id": "f1", "target_id": "f2", "relation": "association"}
+        self.append([topic, member, edge])
+        result = compile_view(self.memory)
+        manifest = json.loads((Path(result["current_path"]) / "视图清单.json").read_text())
+        self.assertEqual(result["naming_version"], 1)
+        self.assertEqual(manifest["entity_titles"], result["entity_titles"])
+        self.assertEqual(manifest["naming_version"], 1)
+        for identifier, title in result["entity_titles"].items():
+            page = self.page(result, identifier)
+            self.assertEqual(page.stem, title + " · " + identifier)
+            self.assertEqual(page.read_text().splitlines()[0], "# " + _inline(title))
+            folder = page.relative_to(Path(result["current_path"])).parts[0]
+            center = (self.root / result["center_paths"][folder]).read_text()
+            self.assertIn("|" + _inline(title) + "]]", center)
+
+    def test_long_unicode_titles_keep_both_relationship_endpoints_and_file_limits(self):
+        entities = [
+            {"id": "f" * 100, "kind": "fact", "input": {"project": "项" * 90, "text": "原" * 180}},
+            {"id": "topic", "kind": "topic", "input": {"label": "目标主题" * 100}},
+            {"id": "family", "kind": "family", "input": {"label": "目录家族" * 100}},
+            {"id": "member", "kind": "membership", "input": {"source_id": "f" * 100, "target_id": "topic"}},
+        ]
+        categories = {entity["id"]: "待审核或时间待核" if entity["kind"] == "fact" else "索引结构" for entity in entities}
+        titles = _display_titles(entities, categories)
+        paths = _page_paths(Path("obsidian-view/precision-v2/当前"), entities, categories, titles)
+        self.assertIn("→ 目标主题", titles["member"])
+        for identifier, title in titles.items():
+            self.assertLessEqual(len(title.encode("utf-8")), 160)
+            self.assertIn("…", title)
+            self.assertLessEqual(len(paths[identifier].name.encode("utf-8")), 255)
+
+    def test_path_id_suffixes_only_disambiguate_unsafe_long_or_case_colliding_ids(self):
+        entities = [{"id": identifier, "kind": "fact", "input": {"project": "Test", "text": "Same source."}}
+                    for identifier in ("clean-id", "a/b", "a\\b", "same", "SAME")]
+        categories = {entity["id"]: "当前可用" for entity in entities}
+        titles = _display_titles(entities, categories)
+        paths = _page_paths(Path("obsidian-view/precision-v2/当前"), entities, categories, titles)
+        self.assertEqual(paths["clean-id"].stem, titles["clean-id"] + " · clean-id")
+        self.assertEqual(len({str(path).casefold() for path in paths.values()}), len(entities))
+        for identifier in ("a/b", "a\\b", "same", "SAME"):
+            self.assertTrue(paths[identifier].stem.endswith(hashlib.sha256(identifier.encode()).hexdigest()[:8]))
+
+    def test_excerpts_strip_only_markdown_scaffolding_and_preserve_source_words(self):
+        cases = {"# Existing source. Second sentence.": "Existing source.",
+                 "- 原文事实。后续句子。": "原文事实。",
+                 "1. Numbered existing source. Second sentence.": "Numbered existing source.",
+                 "\n``` bash\nprintf existing\n```": "printf existing",
+                 "---\n### Existing heading": "Existing heading",
+                 "```\n```": ""}
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(_excerpt(source), expected)
+
+    def test_naming_refresh_preserves_logical_graph_and_all_existing_data(self):
+        first, second = self.fact(), self.fact("f2", "Another existing source.")
+        self.confirmed(first)
+        self.confirmed(second)
+        topic = {"op": "topic", "id": "topic", "label": "Existing topic", "description": "Existing directory", "supports": ["f1"]}
+        member = {"op": "membership", "id": "member", "source_id": "f1", "target_id": "topic"}
+        self.append([topic, member])
+        self.append([self.review(entity, [self.cite(first)]) for entity in (topic, member)])
+        index_before = self.memory.db_path.read_bytes()
+        canonical_before = {str(p.relative_to(self.root)): p.read_bytes()
+                            for folder in (self.root / "vault", self.root / ".neural-memory") for p in folder.rglob("*.md")}
+        with patch("precision_obsidian._display_titles", side_effect=lambda entities, categories: {e["id"]: "Old display " + e["id"] for e in entities}):
+            old = compile_view(self.memory)
+
+        def logical_links(result):
+            lookup = {Path(path).with_suffix("").as_posix(): identifier for identifier, path in result["entity_paths"].items()}
+            links = set()
+            for identifier, relative in result["entity_paths"].items():
+                for target in re.findall(r"\[\[([^]|]+)(?:\|[^]]*)?\]\]", (self.root / relative).read_text()):
+                    links.add((identifier, lookup.get(target, target)))
+            return links
+
+        old_links = logical_links(old)
+        self.now = "2026-10-02T12:05:00Z"
+        new = compile_view(self.memory)
+        self.assertEqual(logical_links(new), old_links)
+        for key in ("center_paths", "center_members", "source_paths", "counts", "generation"):
+            self.assertEqual(new[key], old[key])
+        self.assertNotEqual(new["entity_paths"], old["entity_paths"])
+        self.assertEqual(index_before, self.memory.db_path.read_bytes())
+        self.assertEqual(canonical_before, {str(p.relative_to(self.root)): p.read_bytes()
+                         for folder in (self.root / "vault", self.root / ".neural-memory") for p in folder.rglob("*.md")})
+        repeated = compile_view(self.memory)
+        self.assertEqual(new["entity_paths"], repeated["entity_paths"])
+        self.assertEqual(new["entity_titles"], repeated["entity_titles"])
 
     def test_nine_centers_cover_every_recursive_entity_once_and_keep_empty_categories(self):
         current, pending, unread = self.fact(), self.fact("pending"), self.fact("unread")
