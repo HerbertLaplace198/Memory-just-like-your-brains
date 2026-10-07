@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 import shutil
@@ -340,7 +341,8 @@ class PrecisionObsidianTests(unittest.TestCase):
         self.assertNotIn("主题 ·", titles["member"])
 
     def test_generated_heading_filename_links_and_manifest_use_same_title(self):
-        first, second = self.fact(), self.fact("f2", "Another existing source.")
+        first = self.fact(text="Use `precise_memory` & keep these words.")
+        second = self.fact("f2", "Another existing source.")
         self.confirmed(first)
         self.confirmed(second)
         topic = {"op": "topic", "id": "topic", "label": "Existing topic", "description": "Existing directory", "supports": ["f1"]}
@@ -356,9 +358,18 @@ class PrecisionObsidianTests(unittest.TestCase):
             page = self.page(result, identifier)
             self.assertEqual(page.stem, title + " · " + identifier)
             self.assertEqual(page.read_text().splitlines()[0], "# " + _inline(title))
+            self.assertEqual(html.unescape(page.read_text().splitlines()[0]), "# " + title)
             folder = page.relative_to(Path(result["current_path"])).parts[0]
             center = (self.root / result["center_paths"][folder]).read_text()
             self.assertIn("|" + _inline(title) + "]]", center)
+
+    def test_inline_title_escape_roundtrips_without_escaping_entities_twice(self):
+        value = "目录 [原文] | `code_name` * # < > &"
+        escaped = _inline(value)
+        self.assertEqual(html.unescape(escaped), value)
+        self.assertNotIn("&&#35;", escaped)
+        self.assertNotIn("[[", escaped)
+        self.assertEqual(_inline("A`B*C"), "A&#96;B&#42;C")
 
     def test_long_unicode_titles_keep_both_relationship_endpoints_and_file_limits(self):
         entities = [

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.8 - 2026-10-07
+
+- Escape readable headings and link aliases in one pass so literal backticks
+  and other Markdown punctuation render as the same name used in the filename.
+- Verify decoded display labels against the unified naming contract and retain
+  the existing protection against injected headings and links.
+- Keep the naming convention, canonical content, review state and retrieval
+  index unchanged from the preceding local naming snapshot.
+
 ## 2.0.7 - 2026-10-07
 
 - Unify V2 readable names across filenames, headings, index links, facts,

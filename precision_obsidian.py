@@ -42,9 +42,8 @@ NAMING_VERSION = 1
 def _inline(value) -> str:
     """Labels cannot inject headings, links, checkboxes, or plugin controls."""
     escaped = html.escape(str(value), quote=False).replace("\n", " ").replace("\r", " ")
-    for char in "[]|`*#_":
-        escaped = escaped.replace(char, f"&#{ord(char)};")
-    return escaped
+    # Escape once: later replacements must not re-escape the # in an entity.
+    return re.sub(r"[\[\]|`*#_]", lambda match: f"&#{ord(match[0])};", escaped)
 
 
 def _link(relative: Path, label: str) -> str:
