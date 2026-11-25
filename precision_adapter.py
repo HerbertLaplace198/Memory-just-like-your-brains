@@ -11,14 +11,17 @@ import json
 from pathlib import Path
 
 from neural_memory import resolve_encoder
+from note_index import search_notes
 from precision_memory import PrecisionMemory, RetrievalConfig
 
 
 class PrecisionAdapter:
-    def __init__(self, root: Path, encoder_config=None, *, allow_review=False, retrieval_config: Path | None = None):
+    def __init__(self, root: Path, encoder_config=None, *, allow_review=False,
+                 retrieval_config: Path | None = None, notes_root: Path | None = None):
         config = RetrievalConfig(**json.loads(retrieval_config.read_text())) if retrieval_config else RetrievalConfig()
         self.memory = PrecisionMemory(root, resolve_encoder(root, encoder_config), config=config)
         self.allow_review = allow_review
+        self.notes_root = notes_root.expanduser().resolve() if notes_root is not None else None
 
     def close(self):
         self.memory.close()
@@ -55,6 +58,12 @@ class PrecisionAdapter:
                 "generation": {"type": "string"}, "revision": {"type": "string"},
                 "retrieval_mode": retrieval["retrieval_mode"], "as_of": retrieval["as_of"]}, ("id",)),
         ]
+        if self.notes_root is not None:
+            result.append(tool("memory_search_notes", "Find original Obsidian notes in the owner's authorized vault by file name or path. Use for note lookups and when the task needs original notes. Results are source pointers only. Omit query to browse the catalog.", {
+                "query": {"type": "string", "maxLength": 512},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+            }))
         if self.allow_review:
             result += [
                 tool("memory_propose", "Only when the user explicitly requests saving this exact statement: append a verbatim source extract as U, never automatically create memories from a conversation, inference or handoff. Explicit authorization and source evidence are required; review remains separate.", {
@@ -122,6 +131,8 @@ class PrecisionAdapter:
             return self.memory.retrieve(**options)
         if name == "memory_inbox":
             return self.memory.inbox()
+        if name == "memory_search_notes":
+            return search_notes(self.notes_root, **arguments)
         if name == "memory_directories":
             return self.memory.directories(**arguments)
         if name == "memory_review_packet":

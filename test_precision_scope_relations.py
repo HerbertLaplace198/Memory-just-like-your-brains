@@ -226,6 +226,7 @@ class ScopeRelationTests(unittest.TestCase):
 
     def test_ai_adapter_requires_reviewed_endpoint_map_and_does_not_fill_it_in(self):
         adapter = PrecisionAdapter.__new__(PrecisionAdapter)
+        adapter.notes_root = None
         adapter.memory, adapter.allow_review = self.memory, True
         operation = self.review("member", "confirm", [self.first])
         arguments = {k: v for k, v in operation.items() if k not in ("op", "actor", "expected_scope_versions")}

@@ -203,6 +203,7 @@ class OutputBudgetTests(unittest.TestCase):
     def test_adapter_exposes_read_only_source_pagination_without_review_permission(self):
         self.create("Course notes require complete explanations.")
         adapter = PrecisionAdapter.__new__(PrecisionAdapter)
+        adapter.notes_root = None
         adapter.memory, adapter.allow_review = self.memory, False
         tool = next(t for t in adapter.tools() if t["name"] == "memory_read_source")
         self.assertTrue(tool["annotations"]["readOnlyHint"])

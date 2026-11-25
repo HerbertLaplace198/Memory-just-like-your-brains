@@ -42,14 +42,16 @@ PRECISION_INSTRUCTIONS = (
 class MCPServer:
     def __init__(self, root: Path, encoder_config: Path | None = None,
                  retrieval_mode: str = "legacy", allow_ai_review: bool = False,
-                 retrieval_config: Path | None = None):
+                 retrieval_config: Path | None = None, notes_root: Path | None = None):
         if retrieval_mode not in ("legacy", "v2"):
             raise ValueError("unsupported retrieval mode")
+        if notes_root is not None and retrieval_mode != "v2":
+            raise ValueError("--notes-root requires --retrieval-mode v2")
         self.precision = None
         if retrieval_mode == "v2":
             from precision_adapter import PrecisionAdapter
             self.precision = PrecisionAdapter(root, encoder_config, allow_review=allow_ai_review,
-                                              retrieval_config=retrieval_config)
+                                              retrieval_config=retrieval_config, notes_root=notes_root)
             self.startup_consolidation = {"performed": False, "reason": "v2_read_only_startup"}
             return
         self.memory = NeuralMemory(root, resolve_encoder(root, encoder_config))
@@ -325,6 +327,11 @@ class MCPServer:
             }
             if self.precision is not None:
                 initialized["instructions"] = PRECISION_INSTRUCTIONS
+                if self.precision.notes_root is not None:
+                    initialized["instructions"] += (
+                        " Use memory_search_notes when the user asks to locate or consult Obsidian notes. "
+                        "It returns original note links as source pointers."
+                    )
             return self._result(request_id, initialized)
         if method == "notifications/initialized":
             return None
@@ -371,12 +378,14 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--allow-ai-review", action="store_true",
                         help="Expose V2 AI review/structure maintenance, subject to owner policy")
     result.add_argument("--retrieval-config", type=Path, help="Explicit V2 calibration/budget configuration")
+    result.add_argument("--notes-root", type=Path, help="Expose metadata search for one explicitly authorized Obsidian vault")
     return result
 
 
 def main() -> int:
     args = parser().parse_args()
-    server = MCPServer(args.root, args.encoder_config, args.retrieval_mode, args.allow_ai_review, args.retrieval_config)
+    server = MCPServer(args.root, args.encoder_config, args.retrieval_mode, args.allow_ai_review,
+                       args.retrieval_config, notes_root=args.notes_root)
     try:
         for line in sys.stdin:
             if not line.strip():

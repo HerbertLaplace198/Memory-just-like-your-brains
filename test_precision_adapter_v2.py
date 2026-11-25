@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import contextlib
 import io
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import precision_adapter
 from mcp_server import MCPServer, PRECISION_VERSION
@@ -17,6 +20,7 @@ class PrecisionAdapterV2Tests(unittest.TestCase):
         self.adapter = PrecisionAdapter.__new__(PrecisionAdapter)
         self.adapter.memory = Mock()
         self.adapter.allow_review = True
+        self.adapter.notes_root = None
 
     def test_read_and_write_annotations_match_capabilities(self):
         tools = {tool["name"]: tool for tool in self.adapter.tools()}
@@ -91,6 +95,63 @@ class PrecisionAdapterV2Tests(unittest.TestCase):
         self.assertIn("faithful translation", result["instructions"])
         self.assertIn("never adding unstated requirements", result["instructions"])
         self.assertNotIn("preview", result["serverInfo"]["version"])
+
+    def test_note_catalog_is_opt_in_and_read_only_through_mcp(self):
+        server = MCPServer.__new__(MCPServer)
+        server.precision = self.adapter
+        self.adapter.allow_review = False
+
+        def mcp(method, **params):
+            result = server.handle({"id": 1, "method": method, "params": params})
+            return result["result"]
+
+        self.assertNotIn("memory_search_notes", {t["name"] for t in mcp("tools/list")["tools"]})
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vault = root / "Vault"
+            course = vault / "Course"
+            course.mkdir(parents=True)
+            first = course / "供需 & Elasticity.md"
+            first.write_text("different words from the file name")
+            second = course / "Elasticity Examples.MD"
+            second.touch()
+            (course / "attachment.pdf").touch()
+            settings = vault / ".obsidian"
+            settings.mkdir()
+            (settings / "private.md").touch()
+            (root / "outside.md").touch()
+            (course / "linked.md").symlink_to(root / "outside.md")
+            (vault / "outside").symlink_to(root, target_is_directory=True)
+            self.adapter.notes_root = vault
+
+            self.assertIn("memory_search_notes", mcp("initialize")["instructions"])
+            tool = next(t for t in mcp("tools/list")["tools"] if t["name"] == "memory_search_notes")
+            self.assertTrue(tool["annotations"]["readOnlyHint"])
+
+            def search(**arguments):
+                response = mcp("tools/call", name="memory_search_notes", arguments=arguments)
+                self.assertFalse(response["isError"])
+                return response["structuredContent"]
+
+            result = search(query="COURSE 供需 & Elasticity.MD")
+            self.assertEqual(result["total_matches"], 1)
+            note = result["notes"][0]
+            self.assertEqual(note["path"], "Course/供需 & Elasticity.md")
+            url = urlsplit(note["obsidian_url"])
+            self.assertEqual((url.scheme, url.netloc), ("obsidian", "open"))
+            self.assertEqual(parse_qs(url.query)["path"], [str(first)])
+            self.assertEqual(search(query="different words")["notes"], [])
+
+            page = search(limit=1)
+            self.assertEqual(page["total_matches"], 2)
+            self.assertEqual(page["next_offset"], 1)
+            self.assertIsNone(search(offset=1, limit=1)["next_offset"])
+            second.rename(course / "Renamed.md")
+            self.assertEqual(search(query="renamed")["total_matches"], 1)
+            self.assertEqual(search(query="examples")["total_matches"], 0)
+            self.adapter.notes_root = root / "missing"
+            self.assertEqual(search()["status"], "partial")
+        self.assertEqual(self.adapter.memory.mock_calls, [])
 
     def test_legacy_initialize_and_learning_contract_preserved(self):
         server = MCPServer.__new__(MCPServer)
