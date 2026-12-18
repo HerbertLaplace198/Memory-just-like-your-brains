@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import fcntl
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -179,10 +180,13 @@ class PrecisionMemory:
         self.encoder = encoder or HashEncoder()
         self.config = config or RetrievalConfig()
         self.clock = clock
+        # Exact serialized bytes distinguish generations. Store only immutable vectors.
+        self._vector = lru_cache(maxsize=256)(lambda raw: tuple(json.loads(raw)))
         self.cache: dict[str, tuple[float, dict]] = {}
 
     def close(self):
         self.cache.clear()
+        self._vector.cache_clear()
 
     @contextlib.contextmanager
     def _writer(self):
@@ -773,6 +777,7 @@ class PrecisionMemory:
             db.close()
         self.dirty.unlink(missing_ok=True)
         self.cache.clear()
+        self._vector.cache_clear()
         return {"generation": generation, "entities": len(entities), "time_windows": len(windows)}
 
     def _health(self, db):
@@ -850,7 +855,7 @@ class PrecisionMemory:
                 df = stats["df"].get(term, 0)
                 idf = math.log(1 + (stats["n"] - df + .5) / (df + .5))
                 raw += idf * count * 2.2 / (count + 1.2 * (.25 + .75 * dl / (stats["avgdl"] or 1)))
-        vector = max(0., cosine(query_vector, json.loads(row["vector"])))
+        vector = max(0., cosine(query_vector, self._vector(row["vector"])))
         lexical = len(query_terms & tf.keys()) / (len(query_terms) or 1)
         bm25 = raw / (raw + self.config.bm25_c)
         return {"direct": self.config.semantic_weight * vector + self.config.bm25_weight * bm25 + self.config.lexical_weight * lexical,
@@ -874,7 +879,7 @@ class PrecisionMemory:
                 FROM p_routes r JOIN p_route_scopes s ON s.window=r.window AND s.id=r.id
                 WHERE r.window=? AND s.project=?""", (window["id"], project))]
         for r in routes:
-            r["score"] = max(0, .75 * cosine(qv, json.loads(r["vector"])) + .25 * cosine(qv, json.loads(r["label_vector"])))
+            r["score"] = max(0, .75 * cosine(qv, self._vector(r["vector"])) + .25 * cosine(qv, self._vector(r["label_vector"])))
         families = sorted((r for r in routes if r["kind"] == "family" and r["support"] >= cfg.family_min_topics
                            and r["score"] >= cfg.topic_threshold), key=lambda r: (-r["score"], r["id"]))[:2]
         boosted = {}
@@ -1003,7 +1008,8 @@ class PrecisionMemory:
     def retrieve(self, query: str, *, project: str | None = None, as_of: str | None = None,
                  exact_identifier: str | None = None, detail: bool = False, limit: int = 5,
                  awareness: bool = False, retrieval_id: str | None = None, time_intent: str = "valid_at",
-                 retrieval_mode: str = "current") -> dict:
+                 retrieval_mode: str = "current", include_cards: bool = False,
+                 validate_only: bool = False) -> dict:
         query = required(query, "query")
         if retrieval_mode not in ("current", "historical_records"):
             raise ValueError("unsupported retrieval mode")
@@ -1034,6 +1040,23 @@ class PrecisionMemory:
                               "exact": exact_identifier, "mode": mode, "generation": meta["generation"], "config": asdict(self.config)})
                 if retrieval_id and retrieval_id != key:
                     return {"protocol": 2, "known": None, "status": "incomplete", "reason": "snapshot_changed", "cards": []}
+                def deliver(result):
+                    # Recheck publication at the controlled delivery point.
+                    with contextlib.closing(self._readonly()) as fresh:
+                        if self._health(fresh)["generation"] != meta["generation"]:
+                            return {"protocol": 2, "known": None, "status": "incomplete", "reason": "snapshot_changed", "cards": []}
+                        if as_of is None:
+                            delivery_time = timestamp(self.clock())
+                            delivery_window = fresh.execute("SELECT id FROM p_windows WHERE mode=? AND start<=? AND (stop IS NULL OR stop>?)", (mode, delivery_time, delivery_time)).fetchone()
+                            if not delivery_window or delivery_window[0] != window["id"]:
+                                return {"protocol": 2, "known": None, "status": "incomplete", "reason": "snapshot_changed", "cards": []}
+                    return result
+
+                if validate_only:
+                    if retrieval_id != key:
+                        return {"protocol": 2, "status": "incomplete", "reason": "snapshot_changed", "cards": []}
+                    return deliver({"protocol": 2, "status": "valid", "snapshot_valid": True,
+                                    "retrieval_id": key, "generation": meta["generation"]})
                 cached = self.cache.get(key)
                 cache_hit = bool(cached and cached[0] > time.monotonic())
                 # Plans are private and immutable after construction. Copy only
@@ -1060,21 +1083,19 @@ class PrecisionMemory:
                           "conflict_count": plan["conflict_count"],
                           "metrics": {**plan["metrics"], "query_embeddings": 0 if cache_hit else 1, "cache_hit": cache_hit},
                           "next": "memory_recall" if known else "clarify_conflict_or_scope" if status == "ambiguous" else "do_not_assert_absence" if known is None else "do_not_inject_memory"}
-                if not awareness:
-                    result["cards"] = self._cards(db, plan, window["id"], project, at, limit, detail, result["metrics"], meta["generation"], rough_tokens(packed(result)) + 128, mode)
+                if not awareness or (include_cards and known is True):
+                    # Match legacy warm recall's header size. Cold "false" vs
+                    # warm "true" would change truncation by one estimated token.
+                    header = result
+                    if include_cards:
+                        header = {**result, "metrics": {**result["metrics"], "cache_hit": True, "query_embeddings": 0}}
+                    result["cards"] = self._cards(db, plan, window["id"], project, at, limit, detail, result["metrics"], meta["generation"], rough_tokens(packed(header)) + 128, mode)
                     if known and not any(c["origin"] != "conflict" for c in result["cards"]):
                         result.update(known=None, status="incomplete", candidate_status="undetermined", retrieval_state="incomplete", next="do_not_assert_absence")
                         result["limitations"].append("output_budget_exhausted")
-                # Recheck publication at the controlled delivery point.
-                with contextlib.closing(self._readonly()) as fresh:
-                    if self._health(fresh)["generation"] != meta["generation"]:
-                        return {"protocol": 2, "known": None, "status": "incomplete", "reason": "snapshot_changed", "cards": []}
-                    if as_of is None:
-                        delivery_time = timestamp(self.clock())
-                        delivery_window = fresh.execute("SELECT id FROM p_windows WHERE mode=? AND start<=? AND (stop IS NULL OR stop>?)", (mode, delivery_time, delivery_time)).fetchone()
-                        if not delivery_window or delivery_window[0] != window["id"]:
-                            return {"protocol": 2, "known": None, "status": "incomplete", "reason": "snapshot_changed", "cards": []}
-                return result
+                    if result["known"] is True:
+                        result["next"] = "memory_validate_snapshot"
+                return deliver(result)
         except (sqlite3.Error, OSError, ValueError, RuntimeError) as exc:
             return {"protocol": 2, "known": None, "status": "index_unavailable", "reason": str(exc), "cards": []}
 

@@ -40,14 +40,14 @@ class PrecisionAdapter:
             return {"name": name, "description": description, "annotations": {"readOnlyHint": read_only}, "inputSchema": {
                 "type": "object", "properties": properties, "required": list(required), "additionalProperties": False}}
         result = [
-            tool("memory_awareness", "Use for tasks depending on prior work, preferences, decisions or project state; skip standalone tasks fully supported by provided context. Read-only V2 routing; known=null means unknown, not absent. If ambiguous, clarify scope/conflicts.", retrieval, ("query",)),
+            tool("memory_awareness", "Use for tasks depending on prior work, preferences, decisions or project state; skip standalone tasks fully supported by provided context. Read-only V2 routing; known=null means unknown, not absent. If ambiguous, clarify scope/conflicts. Set include_cards=true for routine reads to receive brief cards on a qualified hit without another recall.", {**retrieval, "include_cards": {"type": "boolean", "default": False}}, ("query",)),
             tool("memory_recall", "Read qualified candidates after awareness, not guaranteed answers. Reuse retrieval_id. Check exact serving-text support for each explicit user requirement: fact, applicable task rule, or relevant source pointer; project overlap alone is insufficient. For uncovered independent subquestions, at most one extra round of up to three focused awareness/recall pairs, same scope/time. Alternate wording or faithful translation is allowed within that budget; never add unstated requirements. Validate each used snapshot; disclose remaining gaps. This use check is transient: no new memories, reviews, adoption events, or learning. Evidence is opt-in; conflict cards are warnings.", {
                 **retrieval, "retrieval_id": {"type": "string"}, "detail": {"type": "boolean"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 5},
                 "learn": {"type": "boolean", "enum": [False]}}, ("query",)),
             tool("memory_explain", "Read V2 routing, direct scores, provenance and budgets without learning.", retrieval, ("query",)),
-            tool("memory_validate_snapshot", "Before publishing an answer derived from memory, recheck its retrieval_id with the original query, project, exact identifier and historical time. A changed snapshot requires fresh recall; this cannot guarantee validity after the response leaves this service.",
-                 {**retrieval, "retrieval_id": {"type": "string"}}, ("query", "retrieval_id")),
+            tool("memory_validate_snapshot", "Before publishing an answer derived from memory, recheck its retrieval_id with the original query, project, exact identifier and historical time. A changed snapshot requires fresh recall; this cannot guarantee validity after the response leaves this service. Set validate_only=true for a lightweight check. Only snapshot_valid=true confirms success.",
+                 {**retrieval, "retrieval_id": {"type": "string"}, "validate_only": {"type": "boolean", "default": False}}, ("query", "retrieval_id")),
             tool("memory_inbox", "Read pending facts, index directories, relations and conflicts; proposed is not truth.", {}),
             tool("memory_directories", "List existing index topics before independent topic maintenance. Prefer reuse; topics are directory metadata, never factual evidence.", {
                 "offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
@@ -127,8 +127,14 @@ class PrecisionAdapter:
             if options.pop("learn", False):
                 raise ValueError("read-time learning is disabled; explicit adoption evidence is required")
             if name in ("memory_awareness", "memory_validate_snapshot"):
+                for flag in ("include_cards", "validate_only"):
+                    if flag in options and type(options[flag]) is not bool:
+                        raise ValueError(flag + " must be boolean")
                 options["awareness"] = True
-            return self.memory.retrieve(**options)
+            result = self.memory.retrieve(**options)
+            if name == "memory_validate_snapshot" and result.get("next") == "memory_recall":
+                result.pop("next")
+            return result
         if name == "memory_inbox":
             return self.memory.inbox()
         if name == "memory_search_notes":

@@ -21,9 +21,10 @@ PROTOCOL_VERSION = "2025-06-18"
 PRECISION_VERSION = "2.0.0"
 PRECISION_INSTRUCTIONS = (
     "Retrieval is read-only: never learn, rewrite, organize topics or automatically create facts. "
-    "Use memory_awareness before memory_recall; reuse retrieval_id and start with detail=false. "
+    "Start with memory_awareness(include_cards=true). If cards are missing on a qualified hit, use memory_recall with retrieval_id and detail=false. "
     "known=true means qualified candidates, not an answer. Check exact serving-text support for each user requirement; "
     "project overlap is insufficient. Unknown or incomplete is not absence. "
+    "Skip duplicate recall when cards suffice. Do not retry an unavailable index. "
     "Keep project/time scope and validate each used snapshot. "
     "For uncovered explicit subquestions, make at most one additional round of up to three focused queries, "
     "then disclose any gap. Alternate wording or faithful translation is allowed within that same budget, "
@@ -35,7 +36,7 @@ PRECISION_INSTRUCTIONS = (
     "Ongoing qualification applies only to current retrieval, not to an invented historical "
     "effective date. Unconfirmed and conflicted material is not established truth. "
     "Create a new factual proposal only for an explicitly authorized verbatim statement. "
-    "Before answering from memory, validate the retrieval snapshot; if changed, recall again."
+    "Before answering from memory, use memory_validate_snapshot with validate_only=true. Require snapshot_valid=true. If changed, recall again."
 )
 
 
@@ -354,7 +355,8 @@ class MCPServer:
                 # database or encoder exception escape closes the stdio stream,
                 # which clients report only as a disconnected memory service.
                 try:
-                    self.memory.db.rollback()
+                    if self.precision is None:
+                        self.memory.db.rollback()
                 except Exception:
                     pass
                 print(

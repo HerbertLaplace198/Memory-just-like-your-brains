@@ -85,6 +85,96 @@ class PrecisionTests(unittest.TestCase):
         self.assertEqual(missing.retrieve("nothing")["status"], "index_unavailable")
         self.assertFalse((self.root / "absent").exists())
 
+    def test_brief_awareness_matches_recall_and_validates(self):
+        self.fixture()
+        before = self.snapshot()
+        a = PrecisionAdapter(self.root)
+        a.memory = self.memory
+        q = {"query": "Neural Memory precise retrieval index"}
+        self.encoder.calls = 0
+        result = a.call_tool("memory_awareness", dict(q, include_cards=True))
+        self.assertTrue(result["known"])
+        self.assertEqual(result["next"], "memory_validate_snapshot")
+        self.assertEqual(result["metrics"]["query_embeddings"], 1)
+        self.assertFalse(result["metrics"]["cache_hit"])
+        q["retrieval_id"] = result["retrieval_id"]
+        self.assertEqual(result["cards"], a.call_tool("memory_recall", q)["cards"])
+        self.assertTrue(a.call_tool("memory_validate_snapshot", q)["known"])
+        self.memory.cache.clear()
+        with patch.object(self.memory, "_query_plan", side_effect=AssertionError):
+            valid = a.call_tool("memory_validate_snapshot", dict(q, validate_only=True))
+            self.assertTrue(valid["snapshot_valid"])
+            self.assertNotIn("known", valid)
+            for bad in ("", "other"):
+                stale = a.call_tool("memory_validate_snapshot", dict(q, validate_only=True, retrieval_id=bad))
+                self.assertEqual(stale["reason"], "snapshot_changed")
+        self.assertEqual(self.encoder.calls, 1)
+        self.assertEqual(before, self.snapshot())
+
+    def test_brief_awareness_closed_gate(self):
+        a = PrecisionAdapter(self.root)
+        a.memory = self.memory
+        with patch.object(self.memory, "_cards", side_effect=AssertionError):
+            for q in ({"query": "empty"}, {"query": "empty", "time_intent": "audit"}):
+                r = a.call_tool("memory_awareness", dict(q, include_cards=True))
+                self.assertFalse(r.get("cards"))
+                self.assertIsNot(r["known"], True)
+        with self.assertRaises(ValueError):
+            a.call_tool("memory_awareness", {"query": "empty", "include_cards": "false"})
+
+    def test_vector_cache_content_and_lifetime(self):
+        decode = self.memory._vector
+        self.assertIs(decode("[1,2]"), decode("[1,2]"))
+        self.assertEqual(decode("[2,1]"), (2, 1))
+        for n in range(300):
+            decode(json.dumps([n]))
+        self.assertEqual(decode.cache_info().currsize, 256)
+        self.memory.close()
+        self.assertEqual(decode.cache_info().currsize, 0)
+
+    def test_keep_alive_configuration_and_errors(self):
+        from neural_memory import load_encoder_config
+        from precision_memory import encoder_identity
+        from http.client import BadStatusLine
+        path = self.root / "encoder.json"
+        config = dict(provider="ollama", endpoint="http://localhost/api/embed", model="test", dimensions=2)
+        path.write_text(json.dumps(config))
+        identity = encoder_identity(load_encoder_config(path))
+        for invalid in [-1, False, "31m", "forever"]:
+            path.write_text(json.dumps(dict(config, keep_alive=invalid)))
+            with self.assertRaises(ValueError):
+                load_encoder_config(path)
+        path.write_text(json.dumps(dict(config, keep_alive=0)))
+        encoder = load_encoder_config(path)
+        self.assertEqual(encoder_identity(encoder), identity)
+        with patch("neural_memory.LOCAL_URL_OPENER.open", side_effect=BadStatusLine("bad")) as op:
+            with self.assertRaises(RuntimeError):
+                encoder.encode_query("test")
+            self.assertEqual(json.loads(op.call_args.args[0].data)["keep_alive"], 0)
+
+    def test_combined_and_lightweight_expiry_during_delivery(self):
+        fact = self.fact(temporal="interval", valid_until="2026-10-03T00:00:00Z")
+        self.fixture([fact])
+        key = self.memory.retrieve(fact["text"], awareness=True)["retrieval_id"]
+        for flags in (dict(include_cards=True), dict(validate_only=True, retrieval_id=key)):
+            with patch.object(self.memory, "clock", side_effect=[self.time] * (2 if "include_cards" in flags else 1) + ["2026-10-03T00:00:00Z"]):
+                r = self.memory.retrieve(fact["text"], awareness=True, **flags)
+            self.assertEqual(r["reason"], "snapshot_changed")
+            self.assertEqual(r["cards"], [])
+
+    def test_keep_alive_only_for_ollama(self):
+        from neural_memory import LocalHTTPEncoder
+        for provider, model, expected in [("ollama", "qwen3-embedding:0.6b", "30m"),
+                                          ("ollama", "other", "30m"),
+                                          ("openai-compatible", "qwen3-embedding:0.6b", None)]:
+            encoder = LocalHTTPEncoder(provider, "http://localhost/api/embed", model, 2, keep_alive="30m")
+            with patch("precision_adapter.resolve_encoder", return_value=encoder):
+                a = PrecisionAdapter(self.root)
+            with patch("neural_memory.LOCAL_URL_OPENER.open") as op:
+                op.return_value.__enter__.return_value.read.return_value = b'{"embeddings":[[1,0]],"data":[{"embedding":[1,0]}]}'
+                a.memory.encoder.encode_query("test")
+                self.assertEqual(json.loads(op.call_args.args[0].data).get("keep_alive"), expected)
+
     def test_awareness_recall_same_snapshot_one_embedding_and_no_writes(self):
         self.fixture()
         before = self.snapshot()

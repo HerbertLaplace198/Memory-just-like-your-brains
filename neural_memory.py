@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+from http.client import HTTPException
 import sqlite3
 import subprocess
 import sys
@@ -271,6 +272,7 @@ class LocalHTTPEncoder:
         family_gate_threshold: float = 0.42,
         family_size_bonus_cap: float = L3F_SIZE_BONUS_CAP,
         query_instruction: str = "",
+        keep_alive=None,
     ):
         parsed = urlparse(endpoint)
         if parsed.scheme not in ("http", "https") or parsed.hostname not in (
@@ -285,6 +287,12 @@ class LocalHTTPEncoder:
             raise ValueError("encoder dimensions must be positive")
         if not 0.0 <= family_size_bonus_cap <= 0.20:
             raise ValueError("family size bonus cap must be between 0 and 0.20")
+        if keep_alive is not None and not (
+            (type(keep_alive) is int and keep_alive == 0) or
+            (isinstance(keep_alive, str) and re.fullmatch(r"(?:[1-9]|[12][0-9]|30)m", keep_alive))
+        ):
+            raise ValueError("keep_alive requires 0 or 1m through 30m")
+        self.keep_alive = keep_alive if provider == "ollama" else None
         self.provider = provider
         self.endpoint = endpoint
         self.model = model
@@ -307,14 +315,19 @@ class LocalHTTPEncoder:
 
     def encode_many(self, texts: list[str]) -> list[list[float]]:
         body = {"model": self.model, "input": texts}
+        if self.provider == "ollama" and self.keep_alive is not None:
+            body["keep_alive"] = self.keep_alive
         request = Request(
             self.endpoint,
             data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with LOCAL_URL_OPENER.open(request, timeout=self.timeout) as response:
-            payload = json.loads(response.read())
+        try:
+            with LOCAL_URL_OPENER.open(request, timeout=self.timeout) as response:
+                payload = json.loads(response.read())
+        except HTTPException as exc:
+            raise RuntimeError("local encoder connection interrupted") from exc
         try:
             if self.provider == "ollama":
                 vectors = payload["embeddings"]
@@ -349,6 +362,7 @@ def load_encoder_config(path: Path) -> TextEncoder:
         float(config.get("family_gate_threshold", 0.42)),
         float(config.get("family_size_bonus_cap", L3F_SIZE_BONUS_CAP)),
         query_instruction=query_instruction,
+        keep_alive=config.get("keep_alive"),
     )
 
 

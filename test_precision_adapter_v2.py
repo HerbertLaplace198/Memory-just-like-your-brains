@@ -22,6 +22,15 @@ class PrecisionAdapterV2Tests(unittest.TestCase):
         self.adapter.allow_review = True
         self.adapter.notes_root = None
 
+    def test_combined_read_rejects_new_snapshot_and_preserves_scope(self):
+        args = dict(query="example", project="alpha", exact_identifier="id",
+                    as_of="2026-01-02T00:00:00Z")
+        changed = dict(known=None, status="incomplete", reason="snapshot_changed", cards=[])
+        self.adapter.memory.retrieve.return_value = changed
+        result = self.adapter.call_tool("memory_awareness", dict(args, include_cards=True))
+        self.assertEqual(result, changed)
+        self.adapter.memory.retrieve.assert_called_once_with(**args, awareness=True, include_cards=True)
+
     def test_read_and_write_annotations_match_capabilities(self):
         tools = {tool["name"]: tool for tool in self.adapter.tools()}
         writes = {"memory_propose", "memory_submit_review", "memory_organize_topics"}
